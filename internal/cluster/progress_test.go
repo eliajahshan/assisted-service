@@ -446,4 +446,54 @@ var _ = Describe("Progress bar test", func() {
 			})
 		}
 	})
+
+	It("test_installation_progress_failed_installation keeps an error cluster in the early progress range", func() {
+		clusterId := strfmt.UUID(uuid.New().String())
+		newHost := func(role models.HostRole, bootstrap bool) *models.Host {
+			id := strfmt.UUID(uuid.New().String())
+			return &models.Host{
+				ID:         &id,
+				ClusterID:  &clusterId,
+				InfraEnvID: clusterId,
+				Role:       role,
+				Bootstrap:  bootstrap,
+				Status:     swag.String(models.HostStatusError),
+				Progress:   &models.HostProgressInfo{CurrentStage: models.HostStageInstalling},
+			}
+		}
+		c := common.Cluster{
+			Cluster: models.Cluster{
+				ID:     &clusterId,
+				Kind:   swag.String(models.ClusterKindCluster),
+				Status: swag.String(models.ClusterStatusError),
+				Progress: &models.ClusterProgressInfo{
+					PreparingForInstallationStagePercentage: 100,
+				},
+				Hosts: []*models.Host{
+					newHost(models.HostRoleBootstrap, true),
+					newHost(models.HostRoleMaster, false),
+					newHost(models.HostRoleMaster, false),
+					newHost(models.HostRoleWorker, false),
+					newHost(models.HostRoleWorker, false),
+				},
+			},
+		}
+		Expect(db.Create(&c).Error).ShouldNot(HaveOccurred())
+
+		installingIndex := host.IndexOfStage(models.HostStageInstalling, host.BootstrapStages[:])
+		mockHostAPI.EXPECT().IndexOfStage(models.HostStageInstalling, host.BootstrapStages[:]).Return(installingIndex).Times(1)
+		mockHostAPI.EXPECT().IndexOfStage(models.HostStageInstalling, host.MasterStages[:]).Return(installingIndex).Times(1)
+		mockHostAPI.EXPECT().IndexOfStage(models.HostStageInstalling, host.WorkerStages[:]).Return(installingIndex).Times(1)
+
+		Expect(clusterApi.UpdateInstallProgress(ctx, clusterId)).To(Succeed())
+
+		stored := getClusterFromDB(clusterId, db)
+		Expect(swag.StringValue(stored.Status)).To(Equal(models.ClusterStatusError))
+		Expect(stored.Hosts).To(HaveLen(5))
+		for _, h := range stored.Hosts {
+			Expect(swag.StringValue(h.Status)).To(Equal(models.HostStatusError))
+		}
+		Expect(stored.Progress.TotalPercentage).To(BeNumerically(">=", 10))
+		Expect(stored.Progress.TotalPercentage).To(BeNumerically("<", 60))
+	})
 })

@@ -103,6 +103,34 @@ var _ = Describe("URL building", func() {
 		Expect(parsed.Query().Get("type")).To(Equal(isoType))
 	})
 
+	// Covers api_tests/test_discovery_ignition_override.py::test_install_with_minimal_iso.
+	// The API test downloads the generated ISO and expects it to be the small minimal
+	// image. The service publishes that artifact as minimal.iso, not full.iso.
+	// Booting the ISO and waiting for installation stay in the API test.
+	It("test_install_with_minimal_iso publishes a minimal ISO download", func() {
+		rhcosVersion := "9.6.20260101-0"
+		osImage := &models.OsImage{
+			OpenshiftVersion: swag.String(version),
+			Version:          &rhcosVersion,
+			CPUArchitecture:  &arch,
+		}
+		versionForURL, err := OsImageVersion(osImage)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(versionForURL).To(Equal(rhcosVersion))
+
+		minimalURL, err := ShortImageURL(baseURL, ByIDPath, id, versionForURL, arch, string(models.ImageTypeMinimalIso))
+		Expect(err).NotTo(HaveOccurred())
+		parsed, err := url.Parse(minimalURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parsed.Path).To(Equal(fmt.Sprintf("/v3/byid/%s/%s/%s/%s", id, rhcosVersion, arch, MinimalISOFilename)))
+
+		isoType, parsedArch, parsedVersion, err := ParseDownloadURL(minimalURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(isoType).To(Equal(string(models.ImageTypeMinimalIso)))
+		Expect(parsedArch).To(Equal(arch))
+		Expect(parsedVersion).To(Equal(rhcosVersion))
+	})
+
 	It("builds an image short URL", func() {
 		u, err := ShortImageURL(baseURL, ByAPIKeyPath, id, version, arch, isoType)
 		Expect(err).NotTo(HaveOccurred())
